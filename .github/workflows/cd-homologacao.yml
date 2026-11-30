@@ -81,7 +81,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publicar o artefato
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: cartelinha-homolog-${{ steps.versao.outputs.nome }}-${{ github.event.workflow_run.head_sha }}
           path: app/build/outputs/apk/release/*.apk
