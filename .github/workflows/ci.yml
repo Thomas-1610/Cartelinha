@@ -55,7 +55,7 @@ jobs:
 
       - name: Guardar relatórios
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: relatorios-qualidade
           path: |
@@ -205,7 +205,7 @@ jobs:
 
       - name: Guardar resultados da integração
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: relatorios-integracao
           path: app/build/reports/androidTests/connected/
