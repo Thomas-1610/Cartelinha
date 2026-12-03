@@ -1,0 +1,21 @@
+---
+description: Recupera a memória persistente do Cartelinha antes de qualquer alteração
+alwaysApply: true
+---
+
+# Memória do projeto
+
+Este repositório tem memória persistente para agentes. O chat anterior não está disponível. Antes de implementar, leia:
+
+1. `AGENTS.md`
+2. `docs/ai-context/PROJECT.md`
+3. `docs/ai-context/ARCHITECTURE.md`
+4. `docs/ai-context/DEVELOPMENT_STATUS.md`
+5. `docs/ai-context/HANDOFF.md`
+6. `docs/ai-context/PENDING_TASKS.md`
+
+Leia `docs/ai-context/DECISIONS.md` antes de mudar arquitetura, dados, sync, release ou fluxo Git. Leia `docs/ai-context/DEVELOPMENT_LOG.md` só para recuperar uma sessão antiga.
+
+Confira no código o que esses arquivos afirmam. Se divergirem, pare e investigue. Não comece a alteração antes disso. Não marque tarefa como pronta só porque o `HANDOFF.md` diz que está.
+
+O procedimento completo de início e de encerramento está em `AGENTS.md`.

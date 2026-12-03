@@ -4,11 +4,14 @@ import com.example.cartelinha.data.model.ContraceptiveConfig
 import com.example.cartelinha.data.model.SchemeType
 import com.example.cartelinha.data.model.SlotType
 import com.example.cartelinha.domain.CycleCalculator
+import com.example.cartelinha.domain.ReminderKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
 
 class CycleCalculatorTest {
 
@@ -140,6 +143,201 @@ class CycleCalculatorTest {
         )
         assertEquals(6, CycleCalculator.leadingDatesOfMonth(LocalDate.of(2026, 2, 1)).size)
     }
+
+    @Test
+    fun reminderBeforeAnchor_waitsForTheStartDate() {
+        val start = LocalDate.of(2026, 12, 26)
+        val cfg = config(SchemeType.PACK, pack = 21, active = 21, pause = 7)
+            .copy(cycleAnchorEpochDay = start.toEpochDay())
+        val today = LocalDate.of(2026, 12, 21)
+
+        val occasion = CycleCalculator.nextReminderOccasion(cfg, today)
+        assertEquals(start, occasion?.date)
+        assertEquals(ReminderKind.TAKE, occasion?.kind)
+        for (offset in 1L..4L) {
+            assertEquals(start, CycleCalculator.nextReminderOccasion(cfg, today.plusDays(offset))?.date)
+        }
+    }
+
+    @Test
+    fun pauseReminder_countsDaysUntilTheNextPack() {
+        val cfg = config(SchemeType.PACK, pack = 21, active = 21, pause = 7)
+        val firstPause = anchor.plusDays(21)
+        val lastPause = anchor.plusDays(27)
+        val nextPack = anchor.plusDays(28)
+
+        val first = CycleCalculator.nextReminderOccasion(cfg, firstPause)
+        assertEquals(firstPause, first?.date)
+        assertEquals(ReminderKind.PAUSE, first?.kind)
+        assertEquals(7, first?.daysUntilNextPack)
+        assertEquals(1, CycleCalculator.daysUntilNextPack(cfg, lastPause))
+        assertEquals(ReminderKind.TAKE, CycleCalculator.nextReminderOccasion(cfg, nextPack)?.kind)
+        assertEquals(
+            "Faltam 5 dias para começar a próxima cartela.",
+            CycleCalculator.pauseReminderText(cfg, 5)
+        )
+        assertEquals(
+            "Falta 1 dia para começar a próxima cartela.",
+            CycleCalculator.pauseReminderText(cfg, 1)
+        )
+    }
+
+    @Test
+    fun intervalDay_skipsUntilPauseOrDose() {
+        val cfg = config(SchemeType.PERIODIC, pack = 1, active = 1, pause = 7, interval = 21)
+        val duringWear = anchor.plusDays(1)
+        val firstPause = anchor.plusDays(21)
+        val occasion = CycleCalculator.nextReminderOccasion(cfg, duringWear)
+        assertEquals(firstPause, occasion?.date)
+        assertEquals(ReminderKind.PAUSE, occasion?.kind)
+        assertEquals(7, occasion?.daysUntilNextPack)
+        assertEquals(
+            "Faltam 7 dias para retomar o uso.",
+            CycleCalculator.pauseReminderText(cfg, 7)
+        )
+    }
+
+    @Test
+    fun partnerLateCheck_waitsFiveMinutes_andKeepsPauseOnTheClock() {
+        val cfg = config(SchemeType.PACK, pack = 21, active = 21, pause = 7)
+            .copy(reminderMinutesOfDay = 15 * 60)
+        val doseDay = anchor
+        val before = LocalDateTime.of(doseDay, java.time.LocalTime.of(15, 3))
+        val woman = CycleCalculator.nextReminderTrigger(cfg, before, partnerLateCheck = false)
+        val man = CycleCalculator.nextReminderTrigger(cfg, before, partnerLateCheck = true)
+        assertEquals(LocalDateTime.of(doseDay.plusDays(1), java.time.LocalTime.of(15, 0)), woman?.at)
+        assertEquals(LocalDateTime.of(doseDay, java.time.LocalTime.of(15, 5)), man?.at)
+
+        val justAfterGrace = LocalDateTime.of(doseDay, java.time.LocalTime.of(15, 6))
+        val manNext = CycleCalculator.nextReminderTrigger(cfg, justAfterGrace, partnerLateCheck = true)
+        assertEquals(LocalDateTime.of(doseDay.plusDays(1), java.time.LocalTime.of(15, 5)), manNext?.at)
+
+        val firstPause = anchor.plusDays(21)
+        val pauseMorning = LocalDateTime.of(firstPause, java.time.LocalTime.of(9, 0))
+        val manPause = CycleCalculator.nextReminderTrigger(cfg, pauseMorning, partnerLateCheck = true)
+        assertEquals(LocalDateTime.of(firstPause, java.time.LocalTime.of(15, 0)), manPause?.at)
+        assertEquals(ReminderKind.PAUSE, manPause?.occasion?.kind)
+    }
+
+    @Test
+    fun placeboDay_stillRemindsToTake() {
+        val cfg = config(SchemeType.PACK, pack = 28, active = 21, pause = 0)
+        val placebo = anchor.plusDays(21)
+        val occasion = CycleCalculator.nextReminderOccasion(cfg, placebo)
+        assertEquals(placebo, occasion?.date)
+        assertEquals(ReminderKind.TAKE, occasion?.kind)
+    }
+
+    @Test
+    fun protection_firstDaysOnTime_keepsTheLowReference() {
+        val cfg = pillAtEight()
+        val day3 = anchor.plusDays(2)
+        val logs = mapOf(onTime(anchor), onTime(anchor.plusDays(1)))
+        val estimate = CycleCalculator.protectionEstimate(
+            cfg,
+            LocalDateTime.of(day3, LocalTime.of(7, 0)),
+            logs
+        )
+        assertEquals(CycleCalculator.ProtectionPhase.ON_TRACK, estimate.phase)
+        assertFalse(estimate.showDetails)
+        assertEquals(0.3 * 21 / 365.0, estimate.chancePercent, 0.00001)
+        assertEquals("0,02%", CycleCalculator.formatChancePercent(estimate.chancePercent))
+    }
+
+    @Test
+    fun protection_insideGrace_countsDownWithoutRaisingTheChance() {
+        val cfg = pillAtEight()
+        val day4 = anchor.plusDays(3)
+        val logs = (0L..2L).associate { onTime(anchor.plusDays(it)) }
+        val estimate = CycleCalculator.protectionEstimate(
+            cfg,
+            LocalDateTime.of(day4, LocalTime.of(9, 0)),
+            logs
+        )
+        assertEquals(CycleCalculator.ProtectionPhase.GRACE, estimate.phase)
+        assertTrue(estimate.urgent)
+        assertEquals(11 * 60L, estimate.graceMinutesLeft)
+        assertEquals(0, estimate.missedInCycle)
+        assertEquals(0.3 * 21 / 365.0, estimate.chancePercent, 0.00001)
+    }
+
+    @Test
+    fun protection_afterSafeWindow_asksForSevenCondomDays() {
+        val cfg = pillAtEight()
+        val day4 = anchor.plusDays(3)
+        val logs = (0L..2L).associate { onTime(anchor.plusDays(it)) }
+        val estimate = CycleCalculator.protectionEstimate(
+            cfg,
+            LocalDateTime.of(day4, LocalTime.of(21, 0)),
+            logs
+        )
+        assertEquals(CycleCalculator.ProtectionPhase.LAPSED, estimate.phase)
+        assertTrue(estimate.urgent)
+        assertTrue(estimate.backupStartsNow)
+        assertEquals(7, estimate.backupDays)
+        assertEquals(day4.plusDays(6), estimate.backupEnds)
+        assertEquals(1, estimate.missedInCycle)
+        assertEquals(7.0 * 7 / 365.0, estimate.chancePercent, 0.00001)
+        assertEquals("0,13%", CycleCalculator.formatChancePercent(estimate.chancePercent))
+    }
+
+    @Test
+    fun protection_lateTakeKeepsTheCondomWindowWithoutTheRedAlert() {
+        val cfg = pillAtEight()
+        val day4 = anchor.plusDays(3)
+        val logs = (0L..2L).associate { onTime(anchor.plusDays(it)) } +
+            (day4.toEpochDay() to CycleCalculator.DoseLog(
+                CycleCalculator.RecordStatusLite.TAKEN,
+                LocalDateTime.of(day4, LocalTime.of(21, 0))
+            ))
+        val estimate = CycleCalculator.protectionEstimate(
+            cfg,
+            LocalDateTime.of(day4, LocalTime.of(21, 30)),
+            logs
+        )
+        assertEquals(CycleCalculator.ProtectionPhase.LAPSED, estimate.phase)
+        assertFalse(estimate.urgent)
+        assertTrue(estimate.showDetails)
+        assertEquals(day4.plusDays(6), estimate.backupEnds)
+    }
+
+    @Test
+    fun protection_minipillLapsesAfterThreeHours() {
+        val cfg = config(SchemeType.CONTINUOUS, pack = 28, active = 28, pause = 0)
+            .copy(methodId = "minipill", reminderMinutesOfDay = 8 * 60)
+        val estimate = CycleCalculator.protectionEstimate(
+            cfg,
+            LocalDateTime.of(anchor, LocalTime.of(12, 0)),
+            emptyMap()
+        )
+        assertEquals(CycleCalculator.ProtectionPhase.LAPSED, estimate.phase)
+        assertEquals(2, estimate.backupDays)
+        assertEquals(anchor.plusDays(1), estimate.backupEnds)
+    }
+
+    @Test
+    fun protection_placeboDayDoesNotCountAsAMiss() {
+        val cfg = config(SchemeType.PACK, pack = 28, active = 21, pause = 0)
+            .copy(reminderMinutesOfDay = 8 * 60)
+        val placebo = anchor.plusDays(21)
+        val logs = (0L..20L).associate { onTime(anchor.plusDays(it)) }
+        val estimate = CycleCalculator.protectionEstimate(
+            cfg,
+            LocalDateTime.of(placebo, LocalTime.of(21, 0)),
+            logs
+        )
+        assertEquals(CycleCalculator.ProtectionPhase.ON_TRACK, estimate.phase)
+        assertEquals(0, estimate.missedInCycle)
+        assertFalse(estimate.showDetails)
+    }
+
+    private fun pillAtEight() = config(SchemeType.PACK, pack = 21, active = 21, pause = 7)
+        .copy(reminderMinutesOfDay = 8 * 60)
+
+    private fun onTime(day: LocalDate) = day.toEpochDay() to CycleCalculator.DoseLog(
+        CycleCalculator.RecordStatusLite.TAKEN,
+        LocalDateTime.of(day, LocalTime.of(8, 5))
+    )
 
     @Test
     fun dayBeforeAnchor_isOutsideTheCycle() {

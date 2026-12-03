@@ -4,6 +4,8 @@ import com.example.cartelinha.data.model.ContraceptiveConfig
 import com.example.cartelinha.data.model.SchemeType
 import com.example.cartelinha.data.model.SlotType
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.temporal.ChronoUnit
 
 /** Informação de um dia dentro do ciclo contraceptivo. */
@@ -27,6 +29,31 @@ data class Milestone(
     val date: LocalDate,
     val label: String,
     val description: String
+)
+
+/** O que o lembrete do horário configurado deve dizer naquele dia. */
+enum class ReminderKind {
+    /** Dia de tomar o comprimido, o placebo ou aplicar a dose. */
+    TAKE,
+    /** Dia de pausa: avisa quantos dias faltam para a próxima cartela. */
+    PAUSE
+}
+
+/**
+ * Próximo dia em que o alarme do horário configurado deve tocar.
+ * Dias antes da âncora e dias de intervalo não geram ocasião.
+ */
+data class ReminderOccasion(
+    val date: LocalDate,
+    val kind: ReminderKind,
+    /** Distância até o primeiro dia da próxima cartela. Só vale em [ReminderKind.PAUSE]. */
+    val daysUntilNextPack: Int = 0
+)
+
+/** Quando o alarme toca, e a qual dia do ciclo ele se refere. */
+data class ReminderTrigger(
+    val occasion: ReminderOccasion,
+    val at: LocalDateTime
 )
 
 /** Progresso do ciclo/cartela atual. */
@@ -140,6 +167,93 @@ object CycleCalculator {
         )
     }
 
+    /**
+     * Próximo lembrete a partir de [fromInclusive].
+     * Antes da data de início não há lembrete. No dia de pausa o lembrete continua,
+     * com a contagem até a cartela seguinte. Dia de intervalo não lembra.
+     */
+    fun nextReminderOccasion(config: ContraceptiveConfig, fromInclusive: LocalDate): ReminderOccasion? {
+        val horizon = fromInclusive.plusDays(400)
+        var date = fromInclusive
+        while (!date.isAfter(horizon)) {
+            occasionOn(config, date)?.let { return it }
+            date = date.plusDays(1)
+        }
+        return null
+    }
+
+    /**
+     * Instante do próximo alarme.
+     * No celular do homem, o aviso de tomada espera [lateMinutes] depois do horário dela.
+     * Pausa continua no horário configurado.
+     */
+    fun nextReminderTrigger(
+        config: ContraceptiveConfig,
+        now: LocalDateTime,
+        partnerLateCheck: Boolean,
+        lateMinutes: Int = 5
+    ): ReminderTrigger? {
+        val minutes = config.reminderMinutesOfDay.coerceIn(0, 23 * 60 + 59)
+        val time = LocalTime.of(minutes / 60, minutes % 60)
+        var cursor = now.toLocalDate()
+        val horizon = cursor.plusDays(400)
+        while (!cursor.isAfter(horizon)) {
+            val occasion = nextReminderOccasion(config, cursor) ?: return null
+            var trigger = LocalDateTime.of(occasion.date, time)
+            if (partnerLateCheck && occasion.kind == ReminderKind.TAKE) {
+                trigger = trigger.plusMinutes(lateMinutes.toLong())
+            }
+            if (trigger.isAfter(now)) return ReminderTrigger(occasion, trigger)
+            cursor = occasion.date.plusDays(1)
+        }
+        return null
+    }
+
+    private fun occasionOn(config: ContraceptiveConfig, date: LocalDate): ReminderOccasion? {
+        val anchor = LocalDate.ofEpochDay(config.cycleAnchorEpochDay)
+        if (date.isBefore(anchor)) return null
+        val info = dayInfo(config, date)
+        return when {
+            info.isPause -> ReminderOccasion(
+                date = date,
+                kind = ReminderKind.PAUSE,
+                daysUntilNextPack = daysUntilNextPack(config, date)
+            )
+            info.isDoseDay || info.isPlacebo -> ReminderOccasion(date, ReminderKind.TAKE)
+            else -> null
+        }
+    }
+
+    /** Dias entre [today] e o primeiro dia seguinte que não é pausa. */
+    fun daysUntilNextPack(config: ContraceptiveConfig, today: LocalDate): Int {
+        val anchor = LocalDate.ofEpochDay(config.cycleAnchorEpochDay)
+        var date = today.plusDays(1)
+        val limit = today.plusDays(400)
+        while (!date.isAfter(limit)) {
+            val info = dayInfo(config, date)
+            if (!date.isBefore(anchor) && info.cycleIndex >= 0 && !info.isPause && info.slotType != SlotType.NONE) {
+                return ChronoUnit.DAYS.between(today, date).toInt()
+            }
+            date = date.plusDays(1)
+        }
+        return 0
+    }
+
+    /** Texto do lembrete de pausa, no mesmo horário da tomada. */
+    fun pauseReminderText(config: ContraceptiveConfig, daysUntilNextPack: Int): String {
+        val days = daysUntilNextPack.coerceAtLeast(0)
+        val prefix = when (days) {
+            0 -> return "A próxima cartela começa hoje."
+            1 -> "Falta 1 dia"
+            else -> "Faltam $days dias"
+        }
+        val target = when (config.schemeType) {
+            SchemeType.PERIODIC -> "para retomar o uso."
+            else -> "para começar a próxima cartela."
+        }
+        return "$prefix $target"
+    }
+
     /** Próximos marcos a partir de uma data (inclusive). */
     fun upcomingMilestones(config: ContraceptiveConfig, from: LocalDate, maxCount: Int = 6): List<Milestone> {
         val result = mutableListOf<Milestone>()
@@ -251,6 +365,226 @@ object CycleCalculator {
 
     /** Data class leve para não acoplar o domínio à entidade Room. */
     enum class RecordStatusLite { TAKEN, MISSED, SKIPPED }
+
+    /** Registro do dia, com o horário em que a tomada foi marcada. */
+    data class DoseLog(
+        val status: RecordStatusLite,
+        val takenAt: LocalDateTime? = null
+    )
+
+    enum class ProtectionPhase { BEFORE_START, ON_TRACK, GRACE, LAPSED }
+
+    /**
+     * Estimativa de organização. Não é previsão médica.
+     * A chance sem falha usa a taxa anual publicada de uso perfeito, repartida
+     * pelos dias de dose do ciclo. Fora do prazo, usa a taxa de uso típico
+     * repartida pelos dias de preservativo.
+     */
+    data class ProtectionEstimate(
+        val phase: ProtectionPhase,
+        val chancePercent: Double,
+        val urgent: Boolean,
+        val graceMinutesLeft: Long?,
+        val safeWindowHours: Long,
+        val backupDays: Int,
+        val backupEnds: LocalDate?,
+        val backupStarted: LocalDate?,
+        val backupStartsNow: Boolean,
+        val missedInCycle: Int,
+        val showDetails: Boolean,
+        val doseAction: String
+    )
+
+    /** Horas depois do lembrete em que a dose ainda conta como no prazo. */
+    fun safeWindowHours(config: ContraceptiveConfig): Long = when (config.methodId) {
+        "minipill" -> 3
+        "patch" -> 24
+        "ring" -> 48
+        "injectable_monthly", "injectable_quarterly" -> 24
+        else -> 12
+    }
+
+    /** Dias de preservativo depois de uma dose fora do prazo. */
+    fun backupDays(config: ContraceptiveConfig): Int = when (config.methodId) {
+        "minipill" -> 2
+        else -> 7
+    }
+
+    fun protectionEstimate(
+        config: ContraceptiveConfig,
+        now: LocalDateTime,
+        logs: Map<Long, DoseLog>,
+        trackFrom: LocalDate = LocalDate.ofEpochDay(config.cycleAnchorEpochDay)
+    ): ProtectionEstimate {
+        val action = doseAction(config)
+        val windowHours = safeWindowHours(config)
+        val condoms = backupDays(config)
+        val today = now.toLocalDate()
+        val anchor = LocalDate.ofEpochDay(config.cycleAnchorEpochDay)
+        val activeDays = hormoneDaysInCycle(config)
+        val baseline = annualChancePercent(perfectAnnualPer100(config), activeDays)
+        val elevated = annualChancePercent(typicalAnnualPer100(config), condoms)
+        if (today.isBefore(anchor)) {
+            return ProtectionEstimate(
+                phase = ProtectionPhase.BEFORE_START,
+                chancePercent = 0.0,
+                urgent = false,
+                graceMinutesLeft = null,
+                safeWindowHours = windowHours,
+                backupDays = condoms,
+                backupEnds = null,
+                backupStarted = null,
+                backupStartsNow = false,
+                missedInCycle = 0,
+                showDetails = false,
+                doseAction = action
+            )
+        }
+
+        val doseTime = doseLocalTime(config)
+        val infoToday = dayInfo(config, today)
+        val cycleStart = anchor.plusDays((infoToday.cycleIndex * config.cycleLength).toLong())
+        val lapses = mutableListOf<LocalDate>()
+        var cursor = if (cycleStart.isBefore(trackFrom)) trackFrom else cycleStart
+        while (!cursor.isAfter(today)) {
+            if (dayInfo(config, cursor).isDoseDay && isLapse(config, cursor, today, now, logs)) {
+                lapses += cursor
+            }
+            cursor = cursor.plusDays(1)
+        }
+
+        val open = lapses.filter { lapse ->
+            !today.isAfter(lapse.plusDays((condoms - 1).toLong()))
+        }
+        val latest = open.maxOrNull()
+        val inGrace = isInGrace(config, today, now, logs)
+        val phase = when {
+            inGrace -> ProtectionPhase.GRACE
+            open.isNotEmpty() -> ProtectionPhase.LAPSED
+            else -> ProtectionPhase.ON_TRACK
+        }
+        val todayLog = logs[today.toEpochDay()]
+        val takenToday = todayLog?.status == RecordStatusLite.TAKEN
+        val urgent = infoToday.isDoseDay && !takenOnTime(config, today, logs) &&
+            now.isAfter(LocalDateTime.of(today, doseTime)) &&
+            (inGrace || !takenToday)
+
+        return ProtectionEstimate(
+            phase = phase,
+            chancePercent = if (open.isNotEmpty()) elevated else baseline,
+            urgent = urgent,
+            graceMinutesLeft = if (inGrace) {
+                ChronoUnit.MINUTES.between(now, deadline(config, today)).coerceAtLeast(0)
+            } else {
+                null
+            },
+            safeWindowHours = windowHours,
+            backupDays = condoms,
+            backupEnds = latest?.plusDays((condoms - 1).toLong()),
+            backupStarted = open.minOrNull(),
+            backupStartsNow = latest == today,
+            missedInCycle = lapses.size,
+            showDetails = inGrace || open.isNotEmpty(),
+            doseAction = action
+        )
+    }
+
+    fun formatChancePercent(percent: Double): String {
+        val hundredths = kotlin.math.round(percent * 100.0).toLong()
+        val abs = kotlin.math.abs(hundredths)
+        val whole = abs / 100
+        val frac = (abs % 100).toString().padStart(2, '0')
+        return "$whole,$frac%"
+    }
+
+    fun formatRemaining(minutes: Long): String {
+        val safe = minutes.coerceAtLeast(0)
+        if (safe < 1) return "menos de 1 min"
+        val hours = safe / 60
+        val mins = safe % 60
+        return when {
+            hours > 0 && mins > 0 -> "$hours h $mins min"
+            hours > 0 -> "$hours h"
+            else -> "$mins min"
+        }
+    }
+
+    private fun doseAction(config: ContraceptiveConfig): String = when (config.methodId) {
+        "patch" -> "Troque o adesivo"
+        "ring" -> "Recoloque o anel"
+        "injectable_monthly", "injectable_quarterly" -> "Aplique a injeção"
+        else -> "Tome a pílula"
+    }
+
+    private fun perfectAnnualPer100(config: ContraceptiveConfig): Double = when (config.methodId) {
+        "injectable_monthly", "injectable_quarterly" -> 0.2
+        else -> 0.3
+    }
+
+    private fun typicalAnnualPer100(config: ContraceptiveConfig): Double = when (config.methodId) {
+        "injectable_monthly", "injectable_quarterly" -> 4.0
+        else -> 7.0
+    }
+
+    /** Taxa anual (por 100 pessoas) repartida em [days] dias, já em percentual. */
+    private fun annualChancePercent(perHundredPerYear: Double, days: Int): Double =
+        perHundredPerYear * days.coerceAtLeast(1) / 365.0
+
+    private fun hormoneDaysInCycle(config: ContraceptiveConfig): Int {
+        val anchor = LocalDate.ofEpochDay(config.cycleAnchorEpochDay)
+        var count = 0
+        for (offset in 0 until config.cycleLength) {
+            if (dayInfo(config, anchor.plusDays(offset.toLong())).isDoseDay) count++
+        }
+        return count.coerceAtLeast(1)
+    }
+
+    private fun doseLocalTime(config: ContraceptiveConfig): LocalTime {
+        val minutes = config.reminderMinutesOfDay.coerceIn(0, 23 * 60 + 59)
+        return LocalTime.of(minutes / 60, minutes % 60)
+    }
+
+    private fun deadline(config: ContraceptiveConfig, day: LocalDate): LocalDateTime =
+        LocalDateTime.of(day, doseLocalTime(config)).plusHours(safeWindowHours(config))
+
+    private fun takenOnTime(config: ContraceptiveConfig, day: LocalDate, logs: Map<Long, DoseLog>): Boolean {
+        val log = logs[day.toEpochDay()] ?: return false
+        if (log.status != RecordStatusLite.TAKEN) return false
+        val takenAt = log.takenAt ?: return true
+        return !takenAt.isAfter(deadline(config, day))
+    }
+
+    private fun isInGrace(
+        config: ContraceptiveConfig,
+        today: LocalDate,
+        now: LocalDateTime,
+        logs: Map<Long, DoseLog>
+    ): Boolean {
+        if (!dayInfo(config, today).isDoseDay) return false
+        if (logs[today.toEpochDay()]?.status == RecordStatusLite.MISSED) return false
+        if (takenOnTime(config, today, logs)) return false
+        val scheduled = LocalDateTime.of(today, doseLocalTime(config))
+        val limit = deadline(config, today)
+        return now.isAfter(scheduled) && !now.isAfter(limit)
+    }
+
+    private fun isLapse(
+        config: ContraceptiveConfig,
+        day: LocalDate,
+        today: LocalDate,
+        now: LocalDateTime,
+        logs: Map<Long, DoseLog>
+    ): Boolean {
+        if (takenOnTime(config, day, logs)) return false
+        val log = logs[day.toEpochDay()]
+        val lateTake = log?.status == RecordStatusLite.TAKEN &&
+            log.takenAt != null &&
+            log.takenAt.isAfter(deadline(config, day))
+        return log?.status == RecordStatusLite.MISSED ||
+            lateTake ||
+            day.isBefore(today) ||
+            (day == today && now.isAfter(deadline(config, day)))
+    }
 
     /** Texto do status do dia para UI. */
     fun statusLabel(info: DayInfo, record: RecordStatusLite?): String = when {

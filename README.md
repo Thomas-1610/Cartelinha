@@ -87,3 +87,5 @@ O trabalho do dia a dia acontece em branches separadas e só entra em `develop` 
 - [Ambientes e segredos](docs/ambientes-e-segredos.md)
 - [Publicação e rollback](docs/publicacao-e-rollback.md)
 - [Como contribuir](CONTRIBUTING.md)
+
+Agentes de IA que forem continuar o desenvolvimento devem ler [AGENTS.md](AGENTS.md) e, em seguida, [docs/ai-context/HANDOFF.md](docs/ai-context/HANDOFF.md) antes de alterar o projeto. Esses arquivos guardam o contexto da sessão anterior e não substituem este README.

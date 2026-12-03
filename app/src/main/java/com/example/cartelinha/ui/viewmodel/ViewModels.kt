@@ -17,6 +17,7 @@ import com.example.cartelinha.domain.CycleProgress
 import com.example.cartelinha.domain.DayInfo
 import com.example.cartelinha.domain.Milestone
 import com.example.cartelinha.notifications.ReminderScheduler
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -24,8 +25,11 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.ZoneId
 
 // ---------- Onboarding ----------
@@ -177,27 +181,34 @@ data class HomeUiState(
     val progress: CycleProgress? = null,
     val milestones: List<Milestone> = emptyList(),
     val reminderTime: String = "",
-    val setupDone: Boolean = false
+    val setupDone: Boolean = false,
+    val protection: CycleCalculator.ProtectionEstimate? = null
 )
 
 class HomeViewModel(private val container: AppContainer) : ViewModel() {
 
     private val repo = container.cycleRepository
+    private val clock = MutableStateFlow(LocalDateTime.now())
+
+    init {
+        viewModelScope.launch {
+            while (isActive) {
+                delay(30_000)
+                clock.value = LocalDateTime.now()
+            }
+        }
+    }
 
     val uiState: StateFlow<HomeUiState> = combine(
         repo.config,
         repo.records,
-        container.settingsRepository.settings
-    ) { cfg, recs, settings ->
-        Triple(cfg, recs, settings)
-    }.combine(kotlinx.coroutines.flow.flow {
-        // dispara recálculo quando config/registros mudam
-        emit(Unit)
-    }) { (cfg, recs, settings), _ ->
+        container.settingsRepository.settings,
+        clock
+    ) { cfg, recs, settings, now ->
         if (cfg == null) {
             HomeUiState(loading = false, isWoman = settings.isWomanProfile, setupDone = settings.setupDone)
         } else {
-            val today = LocalDate.now()
+            val today = now.toLocalDate()
             val info = CycleCalculator.dayInfo(cfg, today)
             val todayRec = recs[today.toEpochDay()]
             val liteMap = recs.mapValues { (_, e) ->
@@ -207,6 +218,20 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
                     RecordStatus.SKIPPED_PLACEBO -> CycleCalculator.RecordStatusLite.SKIPPED
                 }
             }
+            val logs = recs.mapValues { (_, e) ->
+                CycleCalculator.DoseLog(
+                    status = liteMap.getValue(e.epochDay),
+                    takenAt = e.takenAtMillis?.let {
+                        Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDateTime()
+                    }
+                )
+            }
+            val createdDay = if (cfg.createdAtMillis <= 0L) {
+                LocalDate.ofEpochDay(cfg.cycleAnchorEpochDay)
+            } else {
+                Instant.ofEpochMilli(cfg.createdAtMillis).atZone(ZoneId.systemDefault()).toLocalDate()
+            }
+            val trackFrom = maxOf(LocalDate.ofEpochDay(cfg.cycleAnchorEpochDay), createdDay)
             val progress = CycleCalculator.progressToday(cfg, today, liteMap)
             val milestones = CycleCalculator.upcomingMilestones(cfg, today, 4)
             HomeUiState(
@@ -221,13 +246,17 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
                 reminderTime = "%02d:%02d".format(
                     cfg.reminderMinutesOfDay / 60, cfg.reminderMinutesOfDay % 60
                 ),
-                setupDone = settings.setupDone
+                setupDone = settings.setupDone,
+                protection = CycleCalculator.protectionEstimate(cfg, now, logs, trackFrom)
             )
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HomeUiState())
 
     fun markTaken() {
-        viewModelScope.launch { repo.markTaken() }
+        viewModelScope.launch {
+            repo.markTaken()
+            container.reminderScheduler.stopTakeRepeats()
+        }
     }
 
     fun markMissed() {
@@ -343,7 +372,10 @@ class CalendarViewModel(private val container: AppContainer) : ViewModel() {
 
     fun markTaken(date: LocalDate) {
         dismissDetail()
-        viewModelScope.launch { repo.markTaken(date) }
+        viewModelScope.launch {
+            repo.markTaken(date)
+            if (date == LocalDate.now()) container.reminderScheduler.stopTakeRepeats()
+        }
     }
 
     fun markMissed(date: LocalDate) {

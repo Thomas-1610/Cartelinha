@@ -30,6 +30,7 @@ class ReminderActionReceiver : BroadcastReceiver() {
                         val settings = app.container.settingsRepository.settings.first()
                         if (settings.isWomanProfile) {
                             app.container.cycleRepository.markTaken()
+                            app.container.reminderScheduler.stopTakeRepeats()
                             NotificationHelper.postMilestone(
                                 context,
                                 "Tomada registrada 💗",

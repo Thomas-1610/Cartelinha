@@ -1,0 +1,16 @@
+---
+description: Protocolo de início e encerramento da sessão de desenvolvimento
+alwaysApply: true
+---
+
+# Sessão de desenvolvimento
+
+Siga `AGENTS.md`. Resumo obrigatório:
+
+Início: ler a memória listada em `project-context`, ver `git status` e a branch, preservar alterações que não são da tarefa atual, comparar documento com código, só então implementar.
+
+Encerramento de atividade importante, ou quando pedirem para parar: atualizar `docs/ai-context/HANDOFF.md`. Atualize também `DEVELOPMENT_STATUS.md`, `DEVELOPMENT_LOG.md`, `DECISIONS.md` e `PENDING_TASKS.md` quando o fato pertencer àquele arquivo. Acrescente no log. Não apague histórico.
+
+Não declare concluído o que não existe no código. Não descreva teste ou build que não executou. Trabalho incompleto registra o ponto exato em que parou.
+
+Não duplique funcionalidade já presente. Não mude arquitetura sem decisão nova em `DECISIONS.md`. Não altere Gradle, workflows, banco ou telas para manter esta memória.

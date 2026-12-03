@@ -11,25 +11,28 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.cartelinha.core.AppContainer
 import com.example.cartelinha.data.model.RecordStatus
 import com.example.cartelinha.data.model.SlotType
-import com.example.cartelinha.domain.DayInfo
+import com.example.cartelinha.domain.CycleCalculator
 import com.example.cartelinha.ui.components.AppCard
 import com.example.cartelinha.ui.components.AppPrimaryButton
 import com.example.cartelinha.ui.components.AppSecondaryButton
@@ -86,14 +89,17 @@ private fun WomanHome(
     ) {
         Spacer(Modifier.height(20.dp))
 
-        // Saudação
-        Text("Olá! ❤️", style = MaterialTheme.typography.headlineMedium, color = AppColors.TextTitle)
+        val loggedName = state.partnerName.trim()
+        Text(
+            if (loggedName.isBlank()) "Olá" else "Olá, $loggedName",
+            style = MaterialTheme.typography.headlineMedium,
+            color = AppColors.TextTitle
+        )
         Spacer(Modifier.height(4.dp))
         CaptionText("Vamos acompanhar sua rotina de hoje?")
 
         Spacer(Modifier.height(20.dp))
 
-        // Card de horário
         HighlightCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -102,9 +108,11 @@ private fun WomanHome(
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        "ANTICONCEPCIONAL",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = AppColors.TextSecondary
+                        cfg.displayName,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = AppColors.TextTitle,
+                        maxLines = 2,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
@@ -115,26 +123,29 @@ private fun WomanHome(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        cfg.displayName,
+                        "Hoje — ${today.format(dateFmt)}",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = AppColors.Peach800,
-                        maxLines = 2,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                        color = AppColors.Peach800
                     )
                 }
                 Spacer(Modifier.width(12.dp))
                 val (chipBg, chipFg) = todayStatusColors(state)
                 StatusChip(text = todayStatusLabel(state), background = chipBg, foreground = chipFg)
             }
+
+            val canLog = info?.slotType == SlotType.ACTIVE_PILL || info?.slotType == SlotType.PLACEBO_PILL
+            if (canLog && state.todayStatus != RecordStatus.TAKEN) {
+                Spacer(Modifier.height(16.dp))
+                AppPrimaryButton("Registrar que tomei", onClick = onTaken, icon = Icons.Filled.CheckCircle)
+                Spacer(Modifier.height(8.dp))
+                AppSecondaryButton("Não tomei hoje", onClick = onMissed)
+            } else if (state.todayStatus == RecordStatus.TAKEN) {
+                Spacer(Modifier.height(12.dp))
+                StatusChip("✓ Registrado", AppColors.SuccessGreenSoft, AppColors.SuccessGreenText)
+            }
         }
 
         Spacer(Modifier.height(16.dp))
-
-        // Dia de hoje — ação principal logo abaixo do horário
-        info?.let {
-            DayCard(it, state.todayStatus, onTaken, onMissed)
-            Spacer(Modifier.height(16.dp))
-        }
 
         // Progresso da cartela
         state.progress?.let { p ->
@@ -158,37 +169,19 @@ private fun WomanHome(
                 AppProgressBar(
                     progress = if (p.totalPillDays > 0) p.takenCount.toFloat() / p.totalPillDays else 0f
                 )
-                Spacer(Modifier.height(12.dp))
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    CaptionText("Restantes: ${p.pendingCount}", modifier = Modifier.weight(1f))
-                    p.cycleEndDate?.let {
-                        Spacer(Modifier.width(8.dp))
-                        CaptionText("Término: ${it.format(dateFmt)}")
-                    }
+                p.cycleEndDate?.let {
+                    Spacer(Modifier.height(12.dp))
+                    CaptionText("Término: ${it.format(dateFmt)}")
                 }
             }
             Spacer(Modifier.height(24.dp))
         }
 
 
-        // Próximos acontecimentos
-        if (state.milestones.isNotEmpty()) {
-            SectionHeader("Próximos acontecimentos")
+        state.protection?.let { protection ->
+            SectionHeader("Proteção do ciclo")
             Spacer(Modifier.height(8.dp))
-            state.milestones.take(3).forEach { m ->
-                AppCard(contentPadding = 16.dp) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(m.label, style = MaterialTheme.typography.titleMedium, color = AppColors.TextPrimary)
-                            Spacer(Modifier.height(2.dp))
-                            CaptionText(m.description)
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        StatusChip(m.date.format(dateFmt), AppColors.Peach100, AppColors.Peach700)
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-            }
+            ProtectionCard(protection)
         }
 
         Spacer(Modifier.height(24.dp))
@@ -196,37 +189,111 @@ private fun WomanHome(
 }
 
 @Composable
-private fun DayCard(info: DayInfo, status: RecordStatus?, onTaken: () -> Unit, onMissed: () -> Unit) {
-    val today = LocalDate.now()
-    AppCard {
-        SectionHeader("Hoje — ${today.format(dateFmt)}")
-        Spacer(Modifier.height(12.dp))
-
-        val (title, subtitle) = when {
-            status == RecordStatus.TAKEN -> "Tomada registrada" to "Boa! Seu registro de hoje está salvo."
-            info.slotType == SlotType.PAUSE -> "Dia de pausa" to "Sem comprimidos hoje."
-            info.slotType == SlotType.INTERVAL -> "Dia de intervalo" to "Entre uma aplicação e outra, conforme o esquema."
-            info.isPlacebo -> "Comprimido ${info.pillNumber} — placebo" to "Mantenha a rotina do esquema."
-            info.isDoseDay -> "Dia da dose" to "Hoje é dia de ${if (info.pillNumber == 1) "dose" else "aplicação/troca"}."
-            info.pillNumber != null -> "Comprimido ${info.pillNumber} de hoje" to "Comprimido ativo — tome no horário do lembrete."
-            else -> "Hoje" to "Consulte o calendário para detalhes."
+private fun ProtectionCard(estimate: CycleCalculator.ProtectionEstimate) {
+    var open by remember { mutableStateOf(false) }
+    val chance = CycleCalculator.formatChancePercent(estimate.chancePercent)
+    val calm = !estimate.urgent
+    AppCard(
+        containerColor = if (calm) AppColors.Sand50 else AppColors.AlertRedSoft,
+        borderColor = if (calm) AppColors.Sand300 else AppColors.AlertRed.copy(alpha = 0.45f)
+    ) {
+        Text(
+            if (estimate.phase == CycleCalculator.ProtectionPhase.BEFORE_START) "Ciclo ainda não começou"
+            else "Chance estimada",
+            style = MaterialTheme.typography.labelLarge,
+            color = if (calm) AppColors.TextSecondary else AppColors.AlertRedText
+        )
+        if (estimate.phase != CycleCalculator.ProtectionPhase.BEFORE_START) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                chance,
+                style = MaterialTheme.typography.displaySmall,
+                color = if (calm) AppColors.TextTitle else AppColors.AlertRedText,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(4.dp))
+            CaptionText(
+                if (estimate.phase == CycleCalculator.ProtectionPhase.LAPSED) {
+                    "Referência mais alta enquanto o preservativo for necessário."
+                } else {
+                    "Referência deste ciclo se não houver falha fora do prazo."
+                }
+            )
         }
-
-        Text(title, style = MaterialTheme.typography.titleLarge, color = AppColors.TextTitle)
-        Spacer(Modifier.height(4.dp))
-        CaptionText(subtitle)
-
-        val canLog = info.slotType == SlotType.ACTIVE_PILL || info.slotType == SlotType.PLACEBO_PILL
-        if (canLog && status != RecordStatus.TAKEN) {
-            Spacer(Modifier.height(16.dp))
-            AppPrimaryButton("Registrar que tomei", onClick = onTaken, icon = Icons.Filled.CheckCircle)
-            Spacer(Modifier.height(8.dp))
-            AppSecondaryButton("Não tomei hoje", onClick = onMissed)
-        } else if (status == RecordStatus.TAKEN) {
+        if (estimate.urgent && estimate.graceMinutesLeft != null) {
             Spacer(Modifier.height(12.dp))
-            StatusChip("✓ Registrado", AppColors.SuccessGreenSoft, AppColors.SuccessGreenText)
+            Text(
+                "${estimate.doseAction}. Você tem ${CycleCalculator.formatRemaining(estimate.graceMinutesLeft)} até ficar desprotegida.",
+                style = MaterialTheme.typography.titleMedium,
+                color = AppColors.AlertRedText
+            )
+        } else if (estimate.urgent) {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "${estimate.doseAction}. O prazo seguro desta dose já passou.",
+                style = MaterialTheme.typography.titleMedium,
+                color = AppColors.AlertRedText
+            )
         }
+        if (estimate.showDetails && estimate.backupEnds != null && estimate.phase == CycleCalculator.ProtectionPhase.LAPSED) {
+            Spacer(Modifier.height(8.dp))
+            Text(condomLine(estimate), style = MaterialTheme.typography.bodyMedium, color = AppColors.TextPrimary)
+        }
+        if (estimate.showDetails) {
+            Spacer(Modifier.height(8.dp))
+            TextButton(onClick = { open = true }) {
+                Text("Ver orientação", color = if (calm) AppColors.Peach700 else AppColors.AlertRedText)
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        CaptionText("Estimativa para organizar a rotina. Não é previsão médica.")
     }
+    if (open) {
+        AlertDialog(
+            onDismissRequest = { open = false },
+            containerColor = AppColors.Sand50,
+            title = { Text("O que fazer agora", color = AppColors.TextTitle) },
+            text = {
+                Column {
+                    Text(guidanceText(estimate), color = AppColors.TextPrimary)
+                    Spacer(Modifier.height(8.dp))
+                    CaptionText("A conta usa o prazo do método e as faltas deste ciclo. Um atraso dentro da janela, se a dose for tomada, não muda a chance.")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { open = false }) { Text("Entendi", color = AppColors.Peach700) }
+            }
+        )
+    }
+}
+
+private fun condomLine(estimate: CycleCalculator.ProtectionEstimate): String {
+    val end = estimate.backupEnds?.format(dateFmt).orEmpty()
+    return if (estimate.backupStartsNow) {
+        "Use preservativo por ${estimate.backupDays} dias. Comece agora e termine dia $end."
+    } else {
+        val start = estimate.backupStarted?.format(dateFmt).orEmpty()
+        "Use preservativo por ${estimate.backupDays} dias. O prazo começou em $start e termina dia $end."
+    }
+}
+
+private fun guidanceText(estimate: CycleCalculator.ProtectionEstimate): String {
+    val chance = CycleCalculator.formatChancePercent(estimate.chancePercent)
+    val window = estimate.safeWindowHours
+    val misses = if (estimate.missedInCycle == 1) "1 dose fora do prazo" else "${estimate.missedInCycle} doses fora do prazo"
+    val base = "A janela segura deste método é de $window h depois do horário. " +
+        "Neste ciclo há $misses. A referência agora é $chance."
+    val grace = estimate.graceMinutesLeft?.let {
+        " Você ainda tem ${CycleCalculator.formatRemaining(it)} para registrar a dose e manter a referência sem falha."
+    }.orEmpty()
+    val condoms = if (estimate.backupEnds != null && estimate.phase == CycleCalculator.ProtectionPhase.LAPSED) {
+        " " + condomLine(estimate) + " Depois dessa data, se as doses seguintes estiverem no prazo, a referência volta à rotina sem falha."
+    } else if (estimate.phase == CycleCalculator.ProtectionPhase.GRACE) {
+        " Se esse tempo acabar sem registro, use preservativo por ${estimate.backupDays} dias a partir de então."
+    } else {
+        ""
+    }
+    return base + grace + condoms
 }
 
 private fun todayStatusLabel(state: HomeUiState): String = when (state.todayStatus) {

@@ -394,7 +394,6 @@ class SyncManager(
             }
             launch { observeSharedConfig(coupleId) }
             launch { pushLocalConfig(coupleId) }
-            var firstSnapshot = true
             launch {
                 runCatching {
                     sync.observeRemoteRecords(coupleId).collect { list ->
@@ -404,17 +403,18 @@ class SyncManager(
                         list.forEach { remote ->
                             if (drop || (resetAt > 0 && remote.updatedAtMillis < resetAt)) return@forEach
                             val entity = remoteToRecord(remote)
+                            val previous = repo.getRecord(entity.epochDay)
                             repo.upsertRemoteRecord(entity)
                             if (entity.epochDay == today && entity.status == RecordStatus.TAKEN) {
                                 com.example.cartelinha.notifications.NotificationHelper.cancelPartnerPending(appContext)
-                            } else if (!firstSnapshot && entity.epochDay == today && entity.status == RecordStatus.MISSED) {
-                                com.example.cartelinha.notifications.NotificationHelper.postPartnerPending(
-                                    appContext,
-                                    settings.settings.first().linkedPartnerName
-                                )
+                                if (previous?.status != RecordStatus.TAKEN) {
+                                    com.example.cartelinha.notifications.NotificationHelper.postPartnerTaken(
+                                        appContext,
+                                        settings.settings.first().linkedPartnerName
+                                    )
+                                }
                             }
                         }
-                        firstSnapshot = false
                     }
                 }.onFailure { Log.w(TAG, "Falha ao observar registros", it) }
             }

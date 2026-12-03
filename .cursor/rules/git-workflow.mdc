@@ -1,0 +1,16 @@
+---
+description: Fluxo Git do Cartelinha para agentes
+alwaysApply: true
+---
+
+# Git
+
+O fluxo completo está em `docs/fluxo-de-desenvolvimento.md`. Não o resuma por cima dele se houver dúvida.
+
+- `main` é o publicado. `develop` é a integração. Nenhum dos dois recebe commit direto.
+- Trabalho sai de `develop` em `feature/`, `fix/` ou `chore/`. Release usa `release/vX.Y.Z`.
+- Pull request para `develop`. Promoção para `main` sai de `develop` ou `release/*`.
+- Título e commit: `tipo: descrição` no imperativo. Tipos no documento de fluxo.
+- Não faça commit, push, troca de branch, `reset`, `clean` nem descarte de alterações sem pedido explícito.
+- Não reverta trabalho preexistente no working tree. Se um arquivo da memória já tiver edição alheia, preserve-a.
+- Keystore, `local.properties` e segredos ficam fora do Git. A memória em `docs/ai-context/`, `AGENTS.md` e `.cursor/rules/` deve poder ser commitada.

@@ -104,22 +104,46 @@ object NotificationHelper {
             .build()
 
         try {
-            NotificationManagerCompat.from(context).notify(1000, notification)
+            val nm = NotificationManagerCompat.from(context)
+            nm.cancel(DAILY_NOTIF_ID)
+            nm.notify(DAILY_NOTIF_ID, notification)
         } catch (e: SecurityException) {
             // Permissão revogada entre a checagem e a postagem.
         }
     }
 
-    const val NOTIF_PARTNER_PENDING = 2100
+    /** No mesmo horário do lembrete, durante a pausa, sem ação de registrar tomada. */
+    fun postPauseReminder(context: Context, text: String) {
+        if (!hasPermission(context)) return
+        val title = "Pausa do anticoncepcional"
+        val notification = NotificationCompat.Builder(context, CHANNEL_REMINDERS)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setAutoCancel(true)
+            .setContentIntent(openAppPendingIntent(context, 0))
+            .build()
+        try {
+            NotificationManagerCompat.from(context).notify(DAILY_NOTIF_ID, notification)
+        } catch (e: SecurityException) {
+        }
+    }
 
-    /** Aviso fixo no aparelho do homem enquanto a dose de hoje não foi tomada. */
+    const val DAILY_NOTIF_ID = 1000
+    const val NOTIF_PARTNER_PENDING = 2100
+    const val NOTIF_PARTNER_TAKEN = 2101
+
+    /** Aviso no aparelho do homem, 5 minutos depois do horário, se ela ainda não tomou. */
     fun postPartnerPending(context: Context, partnerName: String) {
         if (!hasPermission(context)) return
         val who = partnerName.ifBlank { "Sua parceira" }
-        val text = "$who ainda não registrou a tomada de hoje."
+        val text = "$who não tomou o remédio no horário."
         val notification = NotificationCompat.Builder(context, CHANNEL_REMINDERS)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("Ainda não tomou")
+            .setContentTitle("Não tomou no horário")
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -135,9 +159,36 @@ object NotificationHelper {
         }
     }
 
+    /** Aviso no aparelho do homem quando ela registra a tomada. */
+    fun postPartnerTaken(context: Context, partnerName: String) {
+        if (!hasPermission(context)) return
+        val who = partnerName.ifBlank { "Sua parceira" }
+        val text = "$who tomou o remédio no horário."
+        val notification = NotificationCompat.Builder(context, CHANNEL_REMINDERS)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("Remédio tomado no horário")
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setAutoCancel(true)
+            .setContentIntent(openAppPendingIntent(context, 3))
+            .build()
+        try {
+            val nm = NotificationManagerCompat.from(context)
+            nm.cancel(NOTIF_PARTNER_PENDING)
+            nm.notify(NOTIF_PARTNER_TAKEN, notification)
+        } catch (e: SecurityException) {
+        }
+    }
+
+    fun cancelDailyReminder(context: Context) {
+        NotificationManagerCompat.from(context).cancel(DAILY_NOTIF_ID)
+    }
+
     fun cancelPartnerPending(context: Context) {
         NotificationManagerCompat.from(context).cancel(NOTIF_PARTNER_PENDING)
-        NotificationManagerCompat.from(context).cancel(1000)
+        NotificationManagerCompat.from(context).cancel(DAILY_NOTIF_ID)
     }
 
     fun postMilestone(context: Context, title: String, text: String) {
