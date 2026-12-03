@@ -58,6 +58,13 @@ Cada item abaixo está ancorado num arquivo do repositório. Não é uma propost
 - Motivo: [fluxo de desenvolvimento](../fluxo-de-desenvolvimento.md).
 - Consequência: agente não commita em `main` ou `develop` e não troca de branch sem autorização.
 
+## Cada falta do calendário soma uma janela
+
+- Decisão: toda dose marcada como não tomada no ciclo entra na referência, inclusive dia futuro. A chance é a referência sem falha mais uma janela por falta. O preservativo continua sendo 7 dias a partir da falta mais recente na cartela combinada, e 48 horas na minipílula.
+- Problema: a conta anterior usava um único valor enquanto houvesse qualquer falta, e só olhava até hoje. Quatro dias marcados no calendário apareciam como uma falta.
+- Fonte conferida em 2026-12-03: bula do Ciclo 21 (levonorgestrel + etinilestradiol) — atraso menor que 12 horas não pede preservativo; atraso maior que 12 horas, ou mais de um comprimido, pede preservativo por 7 dias. A bula não publica percentual por comprimido. Bula da Norestin (noretisterona 0,35 mg) — mais de 3 horas pede preservativo por 48 horas, e cita cerca de 0,5% ao ano no uso rigoroso e cerca de 5% com atraso ou omissão.
+- Consequência: não voltar a ignorar falta marcada depois de hoje. Não apresentar o percentual somado como se estivesse escrito na bula.
+
 ## Proteção do ciclo é estimativa, não previsão
 
 - Decisão: a caixa única da tela inicial da mulher mostra uma chance de referência e, só quando a dose passa do horário sem registro no prazo, o alerta e a orientação de preservativo. A conta está em `CycleCalculator.protectionEstimate`.

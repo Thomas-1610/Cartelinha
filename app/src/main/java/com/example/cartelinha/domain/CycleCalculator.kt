@@ -383,17 +383,22 @@ object CycleCalculator {
     data class ProtectionEstimate(
         val phase: ProtectionPhase,
         val chancePercent: Double,
+        val baselinePercent: Double,
+        val perMissPercent: Double,
         val urgent: Boolean,
         val graceMinutesLeft: Long?,
         val safeWindowHours: Long,
         val backupDays: Int,
         val backupEnds: LocalDate?,
-        val backupStarted: LocalDate?,
+        val latestMiss: LocalDate?,
         val backupStartsNow: Boolean,
-        val missedInCycle: Int,
+        val missedDays: List<LocalDate>,
         val showDetails: Boolean,
-        val doseAction: String
-    )
+        val doseAction: String,
+        val leafletNote: String
+    ) {
+        val missedInCycle: Int get() = missedDays.size
+    }
 
     /** Horas depois do lembrete em que a dose ainda conta como no prazo. */
     fun safeWindowHours(config: ContraceptiveConfig): Long = when (config.methodId) {
@@ -428,39 +433,39 @@ object CycleCalculator {
             return ProtectionEstimate(
                 phase = ProtectionPhase.BEFORE_START,
                 chancePercent = 0.0,
+                baselinePercent = baseline,
+                perMissPercent = elevated,
                 urgent = false,
                 graceMinutesLeft = null,
                 safeWindowHours = windowHours,
                 backupDays = condoms,
                 backupEnds = null,
-                backupStarted = null,
+                latestMiss = null,
                 backupStartsNow = false,
-                missedInCycle = 0,
+                missedDays = emptyList(),
                 showDetails = false,
-                doseAction = action
+                doseAction = action,
+                leafletNote = leafletNote(config)
             )
         }
 
         val doseTime = doseLocalTime(config)
         val infoToday = dayInfo(config, today)
         val cycleStart = anchor.plusDays((infoToday.cycleIndex * config.cycleLength).toLong())
+        val cycleEnd = cycleStart.plusDays((config.cycleLength - 1).toLong())
         val lapses = mutableListOf<LocalDate>()
-        var cursor = if (cycleStart.isBefore(trackFrom)) trackFrom else cycleStart
-        while (!cursor.isAfter(today)) {
-            if (dayInfo(config, cursor).isDoseDay && isLapse(config, cursor, today, now, logs)) {
-                lapses += cursor
-            }
+        var cursor = cycleStart
+        while (!cursor.isAfter(cycleEnd)) {
+            if (isLapse(config, cursor, today, now, logs, trackFrom)) lapses += cursor
             cursor = cursor.plusDays(1)
         }
 
-        val open = lapses.filter { lapse ->
-            !today.isAfter(lapse.plusDays((condoms - 1).toLong()))
-        }
-        val latest = open.maxOrNull()
+        val latest = lapses.maxOrNull()
+        val backupEnd = latest?.plusDays((condoms - 1).toLong())
         val inGrace = isInGrace(config, today, now, logs)
         val phase = when {
-            inGrace -> ProtectionPhase.GRACE
-            open.isNotEmpty() -> ProtectionPhase.LAPSED
+            inGrace && lapses.isEmpty() -> ProtectionPhase.GRACE
+            lapses.isNotEmpty() -> ProtectionPhase.LAPSED
             else -> ProtectionPhase.ON_TRACK
         }
         val todayLog = logs[today.toEpochDay()]
@@ -468,10 +473,15 @@ object CycleCalculator {
         val urgent = infoToday.isDoseDay && !takenOnTime(config, today, logs) &&
             now.isAfter(LocalDateTime.of(today, doseTime)) &&
             (inGrace || !takenToday)
+        val condomOpen = latest != null &&
+            !latest.isAfter(today) &&
+            !today.isAfter(latest.plusDays((condoms - 1).toLong()))
 
         return ProtectionEstimate(
             phase = phase,
-            chancePercent = if (open.isNotEmpty()) elevated else baseline,
+            chancePercent = baseline + lapses.size * elevated,
+            baselinePercent = baseline,
+            perMissPercent = elevated,
             urgent = urgent,
             graceMinutesLeft = if (inGrace) {
                 ChronoUnit.MINUTES.between(now, deadline(config, today)).coerceAtLeast(0)
@@ -480,12 +490,13 @@ object CycleCalculator {
             },
             safeWindowHours = windowHours,
             backupDays = condoms,
-            backupEnds = latest?.plusDays((condoms - 1).toLong()),
-            backupStarted = open.minOrNull(),
-            backupStartsNow = latest == today,
-            missedInCycle = lapses.size,
-            showDetails = inGrace || open.isNotEmpty(),
-            doseAction = action
+            backupEnds = backupEnd,
+            latestMiss = latest,
+            backupStartsNow = condomOpen,
+            missedDays = lapses.sorted(),
+            showDetails = inGrace || lapses.isNotEmpty(),
+            doseAction = action,
+            leafletNote = leafletNote(config)
         )
     }
 
@@ -568,22 +579,33 @@ object CycleCalculator {
         return now.isAfter(scheduled) && !now.isAfter(limit)
     }
 
+    private fun leafletNote(config: ContraceptiveConfig): String = when (config.methodId) {
+        "minipill" ->
+            "Na bula da minipílula de noretisterona, atraso de mais de 3 horas pede preservativo nas 48 horas seguintes. Essa bula cita cerca de 0,5% de falha no ano com uso rigoroso e cerca de 5% quando há atraso ou omissão."
+        "injectable_monthly", "injectable_quarterly" ->
+            "A bula do injetável tem regra própria de atraso. Esta tela usa 24 horas e 7 dias de preservativo só como organização, até a bula desse produto ser conferida."
+        else ->
+            "Na bula do Ciclo 21, atraso menor que 12 horas não pede preservativo. Atraso maior que 12 horas, ou mais de um comprimido, pede preservativo nos 7 dias seguintes. A bula não informa um percentual por comprimido."
+    }
+
     private fun isLapse(
         config: ContraceptiveConfig,
         day: LocalDate,
         today: LocalDate,
         now: LocalDateTime,
-        logs: Map<Long, DoseLog>
+        logs: Map<Long, DoseLog>,
+        trackFrom: LocalDate
     ): Boolean {
+        if (!dayInfo(config, day).isDoseDay) return false
         if (takenOnTime(config, day, logs)) return false
         val log = logs[day.toEpochDay()]
+        if (log?.status == RecordStatusLite.MISSED) return true
         val lateTake = log?.status == RecordStatusLite.TAKEN &&
             log.takenAt != null &&
             log.takenAt.isAfter(deadline(config, day))
-        return log?.status == RecordStatusLite.MISSED ||
-            lateTake ||
-            day.isBefore(today) ||
-            (day == today && now.isAfter(deadline(config, day)))
+        if (lateTake) return true
+        if (day.isAfter(today) || day.isBefore(trackFrom)) return false
+        return day.isBefore(today) || now.isAfter(deadline(config, day))
     }
 
     /** Texto do status do dia para UI. */

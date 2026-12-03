@@ -2,6 +2,21 @@
 
 Registros novos entram no topo. Não apague entradas antigas. O histórico de versões do aplicativo continua no [CHANGELOG](../../CHANGELOG.md). Este arquivo é o histórico das sessões de desenvolvimento, não o changelog público.
 
+## 2026-12-03 — Texto da chance média
+
+- Objetivo: modal mais largo, percentual no tamanho do título e texto direto na caixa.
+- Alterações: `HomeScreen.kt`. Seção "Chance média". Dias não tomados em vermelho. "Preservativo: usar até {data}".
+- Testes: `compileDebugKotlin` com o JBR do Android Studio. Tela não aberta no aparelho.
+- Resultado: no working tree, sem commit.
+
+## 2026-12-03 — Proteção acompanha cada falta do calendário
+
+- Objetivo: o número deixa de ser preto e solto; o modal vira tabela; cada dia marcado como esquecido, mesmo futuro, entra na conta.
+- Fonte: bula do Ciclo 21 (12 horas e 7 dias de preservativo, sem percentual por comprimido) e bula da Norestin (3 horas e 48 horas, 0,5% e cerca de 5% ao ano).
+- Alterações: `CycleCalculator.protectionEstimate`, `HomeScreen.kt`, teste de quatro faltas.
+- Testes: `CycleCalculatorTest` e `compileDebugKotlin` com o JBR do Android Studio. BUILD SUCCESSFUL. Tela não aberta no aparelho.
+- Resultado: no working tree, sem commit.
+
 ## 2026-12-03 — Nome na saudação e proteção do ciclo
 
 - Objetivo: tirar o coração da saudação e usar o nome da conta. Trocar os próximos acontecimentos por uma caixa de chance e orientação quando a dose sai do prazo.

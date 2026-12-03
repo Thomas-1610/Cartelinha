@@ -277,8 +277,10 @@ class CycleCalculatorTest {
         assertEquals(7, estimate.backupDays)
         assertEquals(day4.plusDays(6), estimate.backupEnds)
         assertEquals(1, estimate.missedInCycle)
-        assertEquals(7.0 * 7 / 365.0, estimate.chancePercent, 0.00001)
-        assertEquals("0,13%", CycleCalculator.formatChancePercent(estimate.chancePercent))
+        val baseline = 0.3 * 21 / 365.0
+        val perMiss = 7.0 * 7 / 365.0
+        assertEquals(baseline + perMiss, estimate.chancePercent, 0.00001)
+        assertEquals("0,15%", CycleCalculator.formatChancePercent(estimate.chancePercent))
     }
 
     @Test
@@ -299,6 +301,26 @@ class CycleCalculatorTest {
         assertFalse(estimate.urgent)
         assertTrue(estimate.showDetails)
         assertEquals(day4.plusDays(6), estimate.backupEnds)
+    }
+
+    @Test
+    fun protection_everyMissedCalendarDayRaisesTheChance() {
+        val cfg = pillAtEight()
+        val days = (0L..3L).map { anchor.plusDays(it) }
+        val logs = days.associate { day ->
+            day.toEpochDay() to CycleCalculator.DoseLog(CycleCalculator.RecordStatusLite.MISSED, null)
+        }
+        val estimate = CycleCalculator.protectionEstimate(
+            cfg,
+            LocalDateTime.of(anchor, LocalTime.of(7, 0)),
+            logs
+        )
+        val baseline = 0.3 * 21 / 365.0
+        val perMiss = 7.0 * 7 / 365.0
+        assertEquals(4, estimate.missedInCycle)
+        assertEquals(days, estimate.missedDays)
+        assertEquals(baseline + 4 * perMiss, estimate.chancePercent, 0.00001)
+        assertEquals(days.last().plusDays(6), estimate.backupEnds)
     }
 
     @Test

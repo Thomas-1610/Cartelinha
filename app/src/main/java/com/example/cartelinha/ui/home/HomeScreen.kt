@@ -8,15 +8,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -27,8 +29,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.cartelinha.core.AppContainer
 import com.example.cartelinha.data.model.RecordStatus
 import com.example.cartelinha.data.model.SlotType
@@ -51,6 +57,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val dateFmt = DateTimeFormatter.ofPattern("dd 'de' MMMM", Locale("pt", "BR"))
+private val dayFmt = DateTimeFormatter.ofPattern("d 'de' MMMM", Locale("pt", "BR"))
 
 @Composable
 fun HomeScreen(container: AppContainer, modifier: Modifier = Modifier) {
@@ -179,7 +186,7 @@ private fun WomanHome(
 
 
         state.protection?.let { protection ->
-            SectionHeader("Proteção do ciclo")
+            SectionHeader("Chance média")
             Spacer(Modifier.height(8.dp))
             ProtectionCard(protection)
         }
@@ -191,7 +198,7 @@ private fun WomanHome(
 @Composable
 private fun ProtectionCard(estimate: CycleCalculator.ProtectionEstimate) {
     var open by remember { mutableStateOf(false) }
-    val chance = CycleCalculator.formatChancePercent(estimate.chancePercent)
+    val chance = shownChance(estimate)
     val calm = !estimate.urgent
     AppCard(
         containerColor = if (calm) AppColors.Sand50 else AppColors.AlertRedSoft,
@@ -207,18 +214,18 @@ private fun ProtectionCard(estimate: CycleCalculator.ProtectionEstimate) {
             Spacer(Modifier.height(4.dp))
             Text(
                 chance,
-                style = MaterialTheme.typography.displaySmall,
-                color = if (calm) AppColors.TextTitle else AppColors.AlertRedText,
-                fontWeight = FontWeight.Bold
+                style = MaterialTheme.typography.titleMedium,
+                color = if (estimate.urgent) AppColors.AlertRedText else AppColors.Peach700,
+                fontWeight = FontWeight.SemiBold
             )
-            Spacer(Modifier.height(4.dp))
-            CaptionText(
-                if (estimate.phase == CycleCalculator.ProtectionPhase.LAPSED) {
-                    "Referência mais alta enquanto o preservativo for necessário."
-                } else {
-                    "Referência deste ciclo se não houver falha fora do prazo."
-                }
-            )
+            if (estimate.phase == CycleCalculator.ProtectionPhase.LAPSED) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Use outro meio como o preservativo para se proteger.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = AppColors.TextPrimary
+                )
+            }
         }
         if (estimate.urgent && estimate.graceMinutesLeft != null) {
             Spacer(Modifier.height(12.dp))
@@ -235,9 +242,21 @@ private fun ProtectionCard(estimate: CycleCalculator.ProtectionEstimate) {
                 color = AppColors.AlertRedText
             )
         }
-        if (estimate.showDetails && estimate.backupEnds != null && estimate.phase == CycleCalculator.ProtectionPhase.LAPSED) {
+        if (estimate.showDetails && estimate.phase == CycleCalculator.ProtectionPhase.LAPSED && estimate.missedDays.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
-            Text(condomLine(estimate), style = MaterialTheme.typography.bodyMedium, color = AppColors.TextPrimary)
+            Text(
+                missedDaysLine(estimate.missedDays),
+                style = MaterialTheme.typography.bodyMedium,
+                color = AppColors.AlertRedText
+            )
+            estimate.backupEnds?.let { end ->
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Preservativo: usar até ${end.format(dayFmt)}.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = AppColors.TextPrimary
+                )
+            }
         }
         if (estimate.showDetails) {
             Spacer(Modifier.height(8.dp))
@@ -249,51 +268,149 @@ private fun ProtectionCard(estimate: CycleCalculator.ProtectionEstimate) {
         CaptionText("Estimativa para organizar a rotina. Não é previsão médica.")
     }
     if (open) {
-        AlertDialog(
-            onDismissRequest = { open = false },
-            containerColor = AppColors.Sand50,
-            title = { Text("O que fazer agora", color = AppColors.TextTitle) },
-            text = {
-                Column {
-                    Text(guidanceText(estimate), color = AppColors.TextPrimary)
+        ProtectionDialog(estimate, onClose = { open = false })
+    }
+}
+
+@Composable
+private fun ProtectionDialog(
+    estimate: CycleCalculator.ProtectionEstimate,
+    onClose: () -> Unit
+) {
+    val chance = shownChance(estimate)
+    val perMiss = CycleCalculator.formatChancePercent(estimate.perMissPercent)
+    val baseline = CycleCalculator.formatChancePercent(estimate.baselinePercent)
+    Dialog(
+        onDismissRequest = onClose,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = AppColors.Sand50,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+        ) {
+            Column(
+                Modifier
+                    .heightIn(max = 560.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(24.dp)
+            ) {
+                Text("Orientação deste ciclo", style = MaterialTheme.typography.titleLarge, color = AppColors.TextTitle)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    chance,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = AppColors.Peach700,
+                    fontWeight = FontWeight.SemiBold
+                )
+                CaptionText(
+                    when (estimate.missedDays.size) {
+                        0 -> "Nenhuma dose fora do prazo neste ciclo."
+                        1 -> "1 dose fora do prazo neste ciclo."
+                        else -> "${estimate.missedDays.size} doses fora do prazo neste ciclo."
+                    }
+                )
+                Spacer(Modifier.height(16.dp))
+                MissTable(estimate, baseline, perMiss, chance)
+                Spacer(Modifier.height(16.dp))
+                Text("O que a bula diz", style = MaterialTheme.typography.titleMedium, color = AppColors.Peach800)
+                Spacer(Modifier.height(4.dp))
+                CaptionText(estimate.leafletNote)
+                Spacer(Modifier.height(12.dp))
+                Text("Como a referência sobe", style = MaterialTheme.typography.titleMedium, color = AppColors.Peach800)
+                Spacer(Modifier.height(4.dp))
+                CaptionText(
+                    "Sem falha, a referência do ciclo é ${CycleCalculator.formatChancePercent(estimate.baselinePercent)}. " +
+                        "Cada dose fora do prazo soma $perMiss, que é a taxa de uso com falha repartida nos ${estimate.backupDays} dias de preservativo. " +
+                        "A bula não publica esse percentual."
+                )
+                if (estimate.graceMinutesLeft != null) {
                     Spacer(Modifier.height(8.dp))
-                    CaptionText("A conta usa o prazo do método e as faltas deste ciclo. Um atraso dentro da janela, se a dose for tomada, não muda a chance.")
+                    CaptionText(
+                        "Ainda há ${CycleCalculator.formatRemaining(estimate.graceMinutesLeft)} para registrar a dose de hoje dentro do prazo."
+                    )
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { open = false }) { Text("Entendi", color = AppColors.Peach700) }
+                Spacer(Modifier.height(8.dp))
+                TextButton(onClick = onClose, modifier = Modifier.align(Alignment.End)) {
+                    Text("Entendi", color = AppColors.Peach700)
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun MissTable(
+    estimate: CycleCalculator.ProtectionEstimate,
+    baseline: String,
+    perMiss: String,
+    total: String
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(AppColors.Peach50)
+    ) {
+        TableLine("Dia", "No calendário", "Soma", header = true)
+        TableLine("Rotina", "Sem falha", baseline, header = false)
+        estimate.missedDays.forEach { day ->
+            TableLine(day.format(dayFmt), "Fora do prazo", "+$perMiss", header = false)
+        }
+        TableLine("Total", "${estimate.missedDays.size} doses", total, header = true)
+    }
+}
+
+private fun shownChance(estimate: CycleCalculator.ProtectionEstimate): String {
+    val base = kotlin.math.round(estimate.baselinePercent * 100.0).toLong()
+    val each = kotlin.math.round(estimate.perMissPercent * 100.0).toLong()
+    val hundredths = base + estimate.missedDays.size * each
+    val abs = kotlin.math.abs(hundredths)
+    val whole = abs / 100
+    val frac = (abs % 100).toString().padStart(2, '0')
+    return "$whole,$frac%"
+}
+
+@Composable
+private fun TableLine(first: String, second: String, third: String, header: Boolean) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(if (header) AppColors.Peach100 else AppColors.Sand50)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            first,
+            modifier = Modifier.weight(1.4f),
+            style = MaterialTheme.typography.bodyLarge,
+            color = if (header) AppColors.Peach800 else AppColors.TextPrimary
+        )
+        Text(
+            second,
+            modifier = Modifier.weight(1.2f).padding(horizontal = 8.dp),
+            style = MaterialTheme.typography.bodyLarge,
+            color = AppColors.TextSecondary
+        )
+        Text(
+            third,
+            modifier = Modifier.weight(0.9f),
+            style = MaterialTheme.typography.bodyLarge,
+            color = AppColors.Peach700,
+            textAlign = TextAlign.End
         )
     }
 }
 
-private fun condomLine(estimate: CycleCalculator.ProtectionEstimate): String {
-    val end = estimate.backupEnds?.format(dateFmt).orEmpty()
-    return if (estimate.backupStartsNow) {
-        "Use preservativo por ${estimate.backupDays} dias. Comece agora e termine dia $end."
-    } else {
-        val start = estimate.backupStarted?.format(dateFmt).orEmpty()
-        "Use preservativo por ${estimate.backupDays} dias. O prazo começou em $start e termina dia $end."
+private fun missedDaysLine(days: List<LocalDate>): String {
+    val formatted = days.map { it.format(dayFmt) }
+    val joined = when (formatted.size) {
+        1 -> formatted.first()
+        else -> formatted.dropLast(1).joinToString(", ") + " e " + formatted.last()
     }
-}
-
-private fun guidanceText(estimate: CycleCalculator.ProtectionEstimate): String {
-    val chance = CycleCalculator.formatChancePercent(estimate.chancePercent)
-    val window = estimate.safeWindowHours
-    val misses = if (estimate.missedInCycle == 1) "1 dose fora do prazo" else "${estimate.missedInCycle} doses fora do prazo"
-    val base = "A janela segura deste método é de $window h depois do horário. " +
-        "Neste ciclo há $misses. A referência agora é $chance."
-    val grace = estimate.graceMinutesLeft?.let {
-        " Você ainda tem ${CycleCalculator.formatRemaining(it)} para registrar a dose e manter a referência sem falha."
-    }.orEmpty()
-    val condoms = if (estimate.backupEnds != null && estimate.phase == CycleCalculator.ProtectionPhase.LAPSED) {
-        " " + condomLine(estimate) + " Depois dessa data, se as doses seguintes estiverem no prazo, a referência volta à rotina sem falha."
-    } else if (estimate.phase == CycleCalculator.ProtectionPhase.GRACE) {
-        " Se esse tempo acabar sem registro, use preservativo por ${estimate.backupDays} dias a partir de então."
-    } else {
-        ""
-    }
-    return base + grace + condoms
+    return "Não tomado: $joined"
 }
 
 private fun todayStatusLabel(state: HomeUiState): String = when (state.todayStatus) {
